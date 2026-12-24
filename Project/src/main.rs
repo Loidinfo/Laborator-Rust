@@ -1,26 +1,12 @@
-mod models;
-
-use models::CurrentWheather;
+mod api;
 
 fn main() {
-    let json = r#"{
-        "temperature": 10.5,
-        "humidity": 75
-    }"#;
-
-    let result = serde_json::from_str::<CurrentWheather>(json);
-
-    match result {
-        Ok(weather) => {
-            println!("Temperature: {}°C", weather.temperature);
-
-            match weather.humidity {
-                Some(value) => println!("Humidity: {}%", value),
-                None => println!("Humidity: Not available"),
-            }
+    match api::fetch_weather() {
+        Ok(data) => {
+            println!("{}", data);
         }
         Err(e) => {
-            eprintln!("Failed to parse JSON: {}", e);
+            eprintln!("API error: {}", e);
         }
     }
 }
