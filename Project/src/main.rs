@@ -1,9 +1,110 @@
+use std::io;
+
 mod api;
+mod models;
+
+use models::{GeocodingResponse, WeatherResponse};
 
 fn main() {
-    match api::fetch_weather() {
+    println!("Enter a city name to search for locations:");
+
+    let mut city = String::new();
+
+    match io::stdin().read_line(&mut city) {
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("Input error: {}", e);
+            return;
+        }
+    }
+
+    let city = city.trim();
+
+    if city.is_empty() {
+        println!("City name cannot be empty.");
+        return;
+    }
+
+    match api::search_location(city) {
         Ok(data) => {
-            println!("{}", data);
+            let result = serde_json::from_str::<GeocodingResponse>(&data);
+
+            match result {
+                Ok(response) => match response.results {
+                    Some(locations) if !locations.is_empty() => {
+                        for (index, location) in locations.iter().enumerate() {
+                            println!("location number: {}:", index + 1);
+                            println!("ID: {}", location.id);
+                            println!("Name: {}", location.name);
+                            println!("Latitude: {}", location.latitude);
+                            println!("Longitude: {}", location.longitude);
+
+                            match &location.country {
+                                Some(country) => println!("Country: {}", country),
+                                None => println!("Country: N/A"),
+                            }
+
+                            println!("--------------------");
+                        }
+                        println!("select location:");
+                        let mut choice = String::new();
+                        match io::stdin().read_line(&mut choice) {
+                            Ok(_) => {}
+                            Err(e) => {
+                                eprintln!("Input error: {}", e);
+                                return;
+                            }
+                        }
+
+                        let choice = match choice.trim().parse::<usize>() {
+                            Ok(number) => number,
+                            Err(e) => {
+                                eprintln!("Invalid number: {}", e);
+                                return;
+                            }
+                        };
+
+                        if choice == 0 || choice > locations.len() {
+                            println!("Invalid choice. Please select a valid location number.");
+                            return;
+                        }
+
+                        let selected = &locations[choice - 1];
+
+                        println!("Selected Location: {}", selected.name);
+                        println!("Latitude: {}", selected.latitude);
+                        println!("Longitude: {}", selected.longitude);
+                        match api::fetch_weather(selected.latitude, selected.longitude) {
+                            Ok(data) => {
+                                let result = serde_json::from_str::<WeatherResponse>(&data);
+
+                                match result {
+                                    Ok(response) => {
+                                        println!("Temperature: {}°C", response.current.temperature);
+
+                                        match response.current.humidity {
+                                            Some(value) => println!("Humidity: {}%", value),
+                                            None => println!("Humidity: Not available"),
+                                        }
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Weather JSON error: {}", e);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("Weather API error: {}", e);
+                            }
+                        }
+                    }
+                    Some(_) | None => {
+                        println!("No locations found.");
+                    }
+                },
+                Err(e) => {
+                    eprintln!("Failed to parse JSON: {}", e);
+                }
+            }
         }
         Err(e) => {
             eprintln!("API error: {}", e);
