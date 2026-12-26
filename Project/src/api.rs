@@ -50,3 +50,25 @@ pub fn search_location(city: &str) -> Result<String, reqwest::Error> {
 
     Ok(body)
 }
+
+pub fn fetch_air_quality(latitude: f64, longitude: f64) -> Result<String, reqwest::Error> {
+    let url = "https://air-quality-api.open-meteo.com/v1/air-quality";
+
+    let client = Client::builder().timeout(Duration::from_secs(10)).build()?;
+
+    let response = client
+        .get(url)
+        .query(&[
+            ("latitude", latitude.to_string()),
+            ("longitude", longitude.to_string()),
+            ("current", String::from("european_aqi,pm2_5,pm10")),
+            ("timezone", String::from("auto")),
+        ])
+        .send()?;
+
+    let response = response.error_for_status()?;
+
+    let body = response.text()?;
+
+    Ok(body)
+}

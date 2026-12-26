@@ -50,3 +50,16 @@ pub struct DailyForecast {
 
     pub weather_code: Vec<Option<u8>>,
 }
+
+#[derive(Deserialize)]
+pub struct AirQuality {
+    pub time: String,
+    pub european_aqi: Option<u32>,
+    pub pm2_5: Option<f64>,
+    pub pm10: Option<f64>,
+}
+
+#[derive(Deserialize)]
+pub struct AirQualityResponse {
+    pub current: AirQuality,
+}

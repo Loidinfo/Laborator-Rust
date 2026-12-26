@@ -22,3 +22,14 @@ pub fn weather_description(code: u8) -> &'static str {
         _ => "Unknown weather condition",
     }
 }
+
+pub fn air_quality_description(aqi: u32) -> &'static str {
+    match aqi {
+        0..=20 => "Good",
+        21..=40 => "Fair",
+        41..=60 => "Moderate",
+        61..=80 => "Poor",
+        81..=100 => "Very poor",
+        _ => "Extremely poor",
+    }
+}

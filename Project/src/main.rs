@@ -4,7 +4,7 @@ mod api;
 mod models;
 mod weather;
 
-use models::{GeocodingResponse, WeatherResponse};
+use models::{AirQualityResponse, GeocodingResponse, WeatherResponse};
 
 fn main() {
     println!("Enter a city name to search for locations:");
@@ -151,6 +151,45 @@ fn main() {
                             }
                             Err(e) => {
                                 eprintln!("Weather API error: {}", e);
+                            }
+                        }
+                        match api::fetch_air_quality(selected.latitude, selected.longitude) {
+                            Ok(data) => {
+                                let result = serde_json::from_str::<AirQualityResponse>(&data);
+
+                                match result {
+                                    Ok(response) => {
+                                        println!("\n----- AIR QUALITY -----");
+
+                                        match response.current.european_aqi {
+                                            Some(value) => {
+                                                println!("European AQI: {}", value);
+                                                println!(
+                                                    "Air quality: {}",
+                                                    weather::air_quality_description(value)
+                                                );
+                                            }
+                                            None => println!("AQI: Not available"),
+                                        }
+                                        match response.current.pm2_5 {
+                                            Some(value) => println!("PM2.5: {} µg/m³", value),
+                                            None => println!("PM2.5: Not available"),
+                                        }
+
+                                        match response.current.pm10 {
+                                            Some(value) => println!("PM10: {} µg/m³", value),
+                                            None => println!("PM10: Not available"),
+                                        }
+
+                                        println!("Local time: {}", response.current.time);
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Air quality JSON error: {}", e);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("Air quality API error: {}", e);
                             }
                         }
                     }
