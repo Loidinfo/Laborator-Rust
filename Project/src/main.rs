@@ -110,6 +110,39 @@ fn main() {
                                         }
 
                                         println!("Local time: {}", response.current.time);
+                                        println!("\n----- 7 DAY FORECAST -----");
+
+                                        let daily = &response.daily;
+
+                                        for (index, date) in daily.time.iter().enumerate() {
+                                            println!("Date: {}", date);
+
+                                            match daily.temperature_max.get(index) {
+                                                Some(Some(value)) => {
+                                                    println!("Max temperature: {}°C", value)
+                                                }
+                                                _ => println!("Max temperature: Not available"),
+                                            }
+
+                                            match daily.temperature_min.get(index) {
+                                                Some(Some(value)) => {
+                                                    println!("Min temperature: {}°C", value)
+                                                }
+                                                _ => println!("Min temperature: Not available"),
+                                            }
+
+                                            match daily.weather_code.get(index) {
+                                                Some(Some(code)) => {
+                                                    println!(
+                                                        "Weather: {}",
+                                                        weather::weather_description(*code)
+                                                    );
+                                                }
+                                                _ => println!("Weather: Not available"),
+                                            }
+
+                                            println!("--------------------------");
+                                        }
                                     }
                                     Err(e) => {
                                         eprintln!("Weather JSON error: {}", e);

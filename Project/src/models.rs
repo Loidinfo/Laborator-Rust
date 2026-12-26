@@ -21,6 +21,7 @@ pub struct CurrentWeather {
 #[derive(Deserialize)]
 pub struct WeatherResponse {
     pub current: CurrentWeather,
+    pub daily: DailyForecast,
 }
 
 #[derive(Deserialize)]
@@ -35,4 +36,17 @@ pub struct Location {
 #[derive(Deserialize)]
 pub struct GeocodingResponse {
     pub results: Option<Vec<Location>>,
+}
+
+#[derive(Deserialize)]
+pub struct DailyForecast {
+    pub time: Vec<String>,
+
+    #[serde(rename = "temperature_2m_max")]
+    pub temperature_max: Vec<Option<f64>>,
+
+    #[serde(rename = "temperature_2m_min")]
+    pub temperature_min: Vec<Option<f64>>,
+
+    pub weather_code: Vec<Option<u8>>,
 }
