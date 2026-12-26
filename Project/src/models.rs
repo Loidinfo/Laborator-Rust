@@ -7,6 +7,15 @@ pub struct CurrentWeather {
 
     #[serde(rename = "relative_humidity_2m")]
     pub humidity: Option<u32>,
+
+    pub apparent_temperature: Option<f64>,
+
+    #[serde(rename = "wind_speed_10m")]
+    pub wind_speed: Option<f64>,
+
+    pub weather_code: Option<u8>,
+
+    pub time: String,
 }
 
 #[derive(Deserialize)]

@@ -2,6 +2,7 @@ use std::io;
 
 mod api;
 mod models;
+mod weather;
 
 use models::{GeocodingResponse, WeatherResponse};
 
@@ -74,6 +75,7 @@ fn main() {
                         println!("Selected Location: {}", selected.name);
                         println!("Latitude: {}", selected.latitude);
                         println!("Longitude: {}", selected.longitude);
+
                         match api::fetch_weather(selected.latitude, selected.longitude) {
                             Ok(data) => {
                                 let result = serde_json::from_str::<WeatherResponse>(&data);
@@ -86,6 +88,28 @@ fn main() {
                                             Some(value) => println!("Humidity: {}%", value),
                                             None => println!("Humidity: Not available"),
                                         }
+
+                                        match response.current.apparent_temperature {
+                                            Some(value) => println!("Feels like: {}°C", value),
+                                            None => println!("Feels like: Not available"),
+                                        }
+
+                                        match response.current.wind_speed {
+                                            Some(value) => println!("Wind speed: {} km/h", value),
+                                            None => println!("Wind speed: Not available"),
+                                        }
+
+                                        match response.current.weather_code {
+                                            Some(code) => {
+                                                println!(
+                                                    "Weather: {}",
+                                                    weather::weather_description(code)
+                                                );
+                                            }
+                                            None => println!("Weather: Not available"),
+                                        }
+
+                                        println!("Local time: {}", response.current.time);
                                     }
                                     Err(e) => {
                                         eprintln!("Weather JSON error: {}", e);

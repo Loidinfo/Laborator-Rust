@@ -13,8 +13,9 @@ pub fn fetch_weather(latitude: f64, longitude: f64) -> Result<String, reqwest::E
             ("longitude", longitude.to_string()),
             (
                 "current",
-                String::from("temperature_2m,relative_humidity_2m"),
+                String::from("temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code"),
             ),
+            ("timezone", String::from("auto")),
         ])
         .send()?;
 
