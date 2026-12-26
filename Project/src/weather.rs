@@ -33,3 +33,16 @@ pub fn air_quality_description(aqi: u32) -> &'static str {
         _ => "Extremely poor",
     }
 }
+
+pub fn air_quality_color(aqi: u32) -> eframe::egui::Color32 {
+    use eframe::egui::Color32;
+
+    match aqi {
+        0..=20 => Color32::from_rgb(80, 200, 120),
+        21..=40 => Color32::from_rgb(163, 217, 119),
+        41..=60 => Color32::from_rgb(234, 204, 81),
+        61..=80 => Color32::from_rgb(255, 170, 100),
+        81..=100 => Color32::from_rgb(239, 100, 100),
+        _ => Color32::from_rgb(176, 132, 232),
+    }
+}
