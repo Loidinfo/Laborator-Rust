@@ -1,12 +1,12 @@
 use std::io;
-
 mod api;
+mod gui;
 mod models;
 mod weather;
 
 use models::{AirQualityResponse, GeocodingResponse, WeatherResponse};
 
-fn main() {
+fn run_cli() {
     println!("Enter a city name to search for locations:");
 
     let mut city = String::new();
@@ -204,6 +204,19 @@ fn main() {
         }
         Err(e) => {
             eprintln!("API error: {}", e);
+        }
+    }
+}
+
+fn main() {
+    if std::env::args().any(|arg| arg == "--cli") {
+        run_cli();
+    } else {
+        match gui::run() {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("GUI error: {}", e);
+            }
         }
     }
 }
