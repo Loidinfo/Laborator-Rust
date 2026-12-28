@@ -1,4 +1,5 @@
 use crate::api;
+use crate::favorite;
 use crate::models::{AirQualityResponse, GeocodingResponse, Location, WeatherResponse};
 use crate::weather;
 
@@ -6,6 +7,36 @@ use eframe::egui;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+// Application theme
+
+fn apply_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+
+    visuals.panel_fill = egui::Color32::from_rgb(23, 35, 51);
+    visuals.window_fill = egui::Color32::from_rgb(23, 35, 51);
+
+    visuals.extreme_bg_color = egui::Color32::from_rgb(30, 45, 65);
+
+    visuals.faint_bg_color = egui::Color32::from_rgb(38, 62, 89);
+
+    visuals.override_text_color = Some(egui::Color32::from_rgb(235, 240, 250));
+
+    visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(48, 75, 107);
+
+    visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(59, 100, 150);
+
+    visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(37, 99, 235);
+
+    visuals.selection.bg_fill = egui::Color32::from_rgb(37, 99, 235);
+
+    visuals.selection.stroke.color = egui::Color32::WHITE;
+
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals(visuals);
+}
+
+// Application structure
 
 #[derive(Default)]
 struct WeatherApp {
@@ -25,6 +56,7 @@ struct WeatherApp {
 
     favorites: Vec<Location>,
     favorites_message: String,
+    favorites_load_failed: bool,
 }
 
 // Weather icons
@@ -105,23 +137,19 @@ fn weather_icon(ui: &mut egui::Ui, code: Option<u8>, size: f32) {
     };
 
     match code {
-        // Clear sky
         Some(0) => {
             draw_sun(0.5, 0.5, 0.23);
         }
 
-        // Mostly clear and partly cloudy
         Some(1 | 2) => {
             draw_sun(0.28, 0.25, 0.14);
             draw_cloud();
         }
 
-        // Overcast
         Some(3) => {
             draw_cloud();
         }
 
-        // Fog
         Some(45 | 48) => {
             draw_cloud();
 
@@ -133,19 +161,16 @@ fn weather_icon(ui: &mut egui::Ui, code: Option<u8>, size: f32) {
             }
         }
 
-        // Drizzle and rain
         Some(51 | 53 | 55 | 56 | 57 | 61 | 63 | 65 | 66 | 67 | 80..=82) => {
             draw_cloud();
             draw_rain();
         }
 
-        // Snow
         Some(71 | 73 | 75 | 77 | 85 | 86) => {
             draw_cloud();
             draw_snow();
         }
 
-        // Thunderstorm
         Some(95 | 96 | 97 | 99) => {
             draw_cloud();
 
@@ -165,7 +190,6 @@ fn weather_icon(ui: &mut egui::Ui, code: Option<u8>, size: f32) {
             );
         }
 
-        // Unknown weather
         _ => {
             painter.text(
                 response.rect.center(),
@@ -179,13 +203,35 @@ fn weather_icon(ui: &mut egui::Ui, code: Option<u8>, size: f32) {
 }
 
 impl WeatherApp {
+    // Constructor
+
+    fn new() -> Self {
+        match favorite::load() {
+            Ok(locations) => Self {
+                favorites: locations,
+                ..Self::default()
+            },
+
+            Err(e) => Self {
+                favorites_message: format!("Loading failed: {}", e),
+                favorites_load_failed: true,
+                ..Self::default()
+            },
+        }
+    }
+
+    // Loading status
+
+    fn is_loading(&self) -> bool {
+        self.search_receiver.is_some()
+            || self.weather_receiver.is_some()
+            || self.air_quality_receiver.is_some()
+    }
+
     // Search locations
 
     fn start_search(&mut self) {
-        if self.search_receiver.is_some()
-            || self.weather_receiver.is_some()
-            || self.air_quality_receiver.is_some()
-        {
+        if self.is_loading() {
             return;
         }
 
@@ -211,7 +257,8 @@ impl WeatherApp {
             let result = match api::search_location(&city) {
                 Ok(data) => serde_json::from_str::<GeocodingResponse>(&data)
                     .map_err(|e| format!("JSON error: {}", e)),
-                Err(e) => Err(format!("API error: {}", e)),
+
+                Err(e) => Err(api::error_message("Geocoding API", &e)),
             };
 
             if let Err(e) = sender.send(result) {
@@ -223,6 +270,7 @@ impl WeatherApp {
             Ok(_) => {
                 self.search_receiver = Some(receiver);
             }
+
             Err(e) => {
                 self.message = format!("Thread error: {}", e);
             }
@@ -234,7 +282,11 @@ impl WeatherApp {
             match receiver.try_recv() {
                 Ok(Ok(response)) => {
                     match response.results {
-                        Some(locations) => self.locations = locations,
+                        Some(mut locations) => {
+                            locations.retain(Location::is_valid);
+                            self.locations = locations;
+                        }
+
                         None => self.locations.clear(),
                     }
 
@@ -278,8 +330,13 @@ impl WeatherApp {
         let result = thread::Builder::new().spawn(move || {
             let result = match api::fetch_weather(latitude, longitude) {
                 Ok(data) => serde_json::from_str::<WeatherResponse>(&data)
-                    .map_err(|e| format!("JSON error: {}", e)),
-                Err(e) => Err(format!("Weather API error: {}", e)),
+                    .map_err(|e| format!("JSON error: {}", e))
+                    .and_then(|response| {
+                        response.validate()?;
+                        Ok(response)
+                    }),
+
+                Err(e) => Err(api::error_message("Weather API", &e)),
             };
 
             if let Err(e) = sender.send(result) {
@@ -291,6 +348,7 @@ impl WeatherApp {
             Ok(_) => {
                 self.weather_receiver = Some(receiver);
             }
+
             Err(e) => {
                 self.message = format!("Thread error: {}", e);
             }
@@ -338,8 +396,13 @@ impl WeatherApp {
         let result = thread::Builder::new().spawn(move || {
             let result = match api::fetch_air_quality(latitude, longitude) {
                 Ok(data) => serde_json::from_str::<AirQualityResponse>(&data)
-                    .map_err(|e| format!("JSON error: {}", e)),
-                Err(e) => Err(format!("Air Quality API error: {}", e)),
+                    .map_err(|e| format!("JSON error: {}", e))
+                    .and_then(|response| {
+                        response.validate()?;
+                        Ok(response)
+                    }),
+
+                Err(e) => Err(api::error_message("Air Quality API", &e)),
             };
 
             if let Err(e) = sender.send(result) {
@@ -351,6 +414,7 @@ impl WeatherApp {
             Ok(_) => {
                 self.air_quality_receiver = Some(receiver);
             }
+
             Err(e) => {
                 self.air_quality_message = format!("Thread error: {}", e);
             }
@@ -384,7 +448,31 @@ impl WeatherApp {
         }
     }
 
+    // Save favorites
+
+    fn save_favorites(&mut self, updated: Vec<Location>, message: String) {
+        match favorite::save(&updated) {
+            Ok(()) => {
+                self.favorites = updated;
+                self.favorites_message = message;
+            }
+
+            Err(e) => {
+                self.favorites_message = format!("Saving failed: {}", e);
+            }
+        }
+    }
+
+    // Add favorite
+
     fn add_favorite(&mut self) {
+        if self.favorites_load_failed {
+            self.favorites_message =
+                String::from("Fix the favorites JSON file and restart the application.");
+
+            return;
+        }
+
         let selected = self
             .selected_location
             .and_then(|index| self.locations.get(index));
@@ -398,9 +486,13 @@ impl WeatherApp {
                 {
                     self.favorites_message = String::from("Location is already in favorites.");
                 } else {
-                    self.favorites.push(location.clone());
+                    let mut updated = self.favorites.clone();
 
-                    self.favorites_message = format!("{} added to favorites.", location.name);
+                    updated.push(location.clone());
+
+                    let message = format!("{} added to favorites.", location.name);
+
+                    self.save_favorites(updated, message);
                 }
             }
 
@@ -410,22 +502,35 @@ impl WeatherApp {
         }
     }
 
-    fn remove_favorite(&mut self, id: u32) {
-        if let Some(index) = self.favorites.iter().position(|location| location.id == id) {
-            let removed = self.favorites.remove(index);
+    // Remove favorite
 
-            self.favorites_message = format!("{} removed from favorites.", removed.name);
+    fn remove_favorite(&mut self, id: u32) {
+        if self.favorites_load_failed {
+            self.favorites_message =
+                String::from("Fix the favorites JSON file and restart the application.");
+
+            return;
+        }
+
+        if let Some(index) = self.favorites.iter().position(|location| location.id == id) {
+            let mut updated = self.favorites.clone();
+
+            let removed = updated.remove(index);
+
+            let message = format!("{} removed from favorites.", removed.name);
+
+            self.save_favorites(updated, message);
         } else {
             self.favorites_message = String::from("Location not found in favorites.");
         }
     }
 
+    // Open favorite
+
     fn open_favorite(&mut self, id: u32) {
-        if self.search_receiver.is_some()
-            || self.weather_receiver.is_some()
-            || self.air_quality_receiver.is_some()
-        {
+        if self.is_loading() {
             self.favorites_message = String::from("Please wait until loading finishes.");
+
             return;
         }
 
@@ -446,6 +551,7 @@ impl WeatherApp {
 
                 self.locations.clear();
                 self.locations.push(location);
+
                 self.selected_location = Some(0);
 
                 self.start_weather(latitude, longitude);
@@ -461,16 +567,37 @@ impl WeatherApp {
     // Search bar
 
     fn show_search_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("City:");
+        let loading = self.is_loading();
 
-            let response = ui.text_edit_singleline(&mut self.city);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("City:").size(16.0).strong());
+
+            let response = ui.add_enabled(!loading, egui::TextEdit::singleline(&mut self.city));
 
             let enter_pressed =
                 response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
-            if ui.button("Search").clicked() || enter_pressed {
+            let search_clicked = ui
+                .add_enabled(
+                    !loading,
+                    egui::Button::new(
+                        egui::RichText::new("Search")
+                            .size(16.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(37, 99, 235))
+                    .corner_radius(8),
+                )
+                .clicked();
+
+            if !loading && (search_clicked || enter_pressed) {
                 self.start_search();
+            }
+
+            if self.is_loading() {
+                ui.spinner();
+                ui.label("Loading...");
             }
         });
 
@@ -487,6 +614,7 @@ impl WeatherApp {
 
         ui.heading("Search results");
 
+        let loading = self.is_loading();
         let mut selected_coordinates = None;
 
         for (index, location) in self.locations.iter().enumerate() {
@@ -501,10 +629,11 @@ impl WeatherApp {
             );
 
             if ui
-                .selectable_label(self.selected_location == Some(index), text)
+                .add_enabled(
+                    !loading,
+                    egui::Button::selectable(self.selected_location == Some(index), text),
+                )
                 .clicked()
-                && self.weather_receiver.is_none()
-                && self.air_quality_receiver.is_none()
             {
                 self.selected_location = Some(index);
 
@@ -523,328 +652,407 @@ impl WeatherApp {
     // Current weather panel
 
     fn show_current_weather(&self, ui: &mut egui::Ui) {
-        ui.group(|ui| {
-            ui.set_width(320.0);
+        egui::Frame::group(ui.style())
+            .fill(egui::Color32::from_rgb(38, 62, 89))
+            .corner_radius(12)
+            .show(ui, |ui| {
+                ui.set_width(320.0);
 
-            ui.vertical(|ui| {
-                ui.set_min_height(250.0);
+                ui.vertical(|ui| {
+                    ui.set_min_height(250.0);
 
-                ui.heading(egui::RichText::new("Current Weather").size(24.0).strong());
+                    ui.heading(egui::RichText::new("Current Weather").size(24.0).strong());
 
-                if let Some(location) = self
-                    .selected_location
-                    .and_then(|index| self.locations.get(index))
-                {
-                    ui.label(egui::RichText::new(&location.name).size(26.0).strong());
-                }
+                    if let Some(location) = self
+                        .selected_location
+                        .and_then(|index| self.locations.get(index))
+                    {
+                        ui.label(egui::RichText::new(&location.name).size(26.0).strong());
+                    }
 
-                ui.add_space(8.0);
+                    ui.add_space(8.0);
 
-                match &self.weather_data {
-                    Some(data) => {
-                        let current = &data.current;
+                    match &self.weather_data {
+                        Some(data) => {
+                            let current = &data.current;
 
-                        ui.horizontal(|ui| {
-                            weather_icon(ui, current.weather_code, 70.0);
+                            ui.horizontal(|ui| {
+                                weather_icon(ui, current.weather_code, 70.0);
 
-                            ui.label(
-                                egui::RichText::new(format!("{:.1} °C", current.temperature))
-                                    .size(48.0)
-                                    .strong()
-                                    .color(egui::Color32::from_rgb(100, 180, 255)),
-                            );
-                        });
-
-                        match current.weather_code {
-                            Some(code) => {
                                 ui.label(
-                                    egui::RichText::new(weather::weather_description(code))
-                                        .size(20.0)
-                                        .strong(),
+                                    egui::RichText::new(format!("{:.1} °C", current.temperature))
+                                        .size(48.0)
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(128, 196, 255)),
                                 );
+                            });
+
+                            match current.weather_code {
+                                Some(code) => {
+                                    ui.label(
+                                        egui::RichText::new(weather::weather_description(code))
+                                            .size(20.0)
+                                            .strong(),
+                                    );
+                                }
+
+                                None => {
+                                    ui.label("Weather: Not available");
+                                }
                             }
 
-                            None => {
-                                ui.label("Weather: Not available");
+                            ui.separator();
+
+                            match current.humidity {
+                                Some(value) => {
+                                    ui.label(format!("Humidity: {} %", value));
+                                }
+
+                                None => {
+                                    ui.label("Humidity: Not available");
+                                }
                             }
+
+                            match current.apparent_temperature {
+                                Some(value) => {
+                                    ui.label(format!("Feels like: {} °C", value));
+                                }
+
+                                None => {
+                                    ui.label("Feels like: Not available");
+                                }
+                            }
+
+                            match current.wind_speed {
+                                Some(value) => {
+                                    ui.label(format!("Wind speed: {} km/h", value));
+                                }
+
+                                None => {
+                                    ui.label("Wind speed: Not available");
+                                }
+                            }
+
+                            ui.label(format!("Local time: {}", current.time));
                         }
 
-                        ui.separator();
-
-                        match current.humidity {
-                            Some(value) => {
-                                ui.label(format!("Humidity: {} %", value));
-                            }
-                            None => {
-                                ui.label("Humidity: Not available");
-                            }
+                        None => {
+                            ui.label("Temperature: -- °C");
+                            ui.label("Humidity: -- %");
+                            ui.label("Feels like: -- °C");
+                            ui.label("Wind speed: -- km/h");
+                            ui.label("Weather: Not available");
+                            ui.label("Local time: --");
                         }
-
-                        match current.apparent_temperature {
-                            Some(value) => {
-                                ui.label(format!("Feels like: {} °C", value));
-                            }
-                            None => {
-                                ui.label("Feels like: Not available");
-                            }
-                        }
-
-                        match current.wind_speed {
-                            Some(value) => {
-                                ui.label(format!("Wind speed: {} km/h", value));
-                            }
-                            None => {
-                                ui.label("Wind speed: Not available");
-                            }
-                        }
-
-                        ui.label(format!("Local time: {}", current.time));
                     }
-
-                    None => {
-                        ui.label("Temperature: -- °C");
-                        ui.label("Humidity: -- %");
-                        ui.label("Feels like: -- °C");
-                        ui.label("Wind speed: -- km/h");
-                        ui.label("Weather: Not available");
-                        ui.label("Local time: --");
-                    }
-                }
+                });
             });
-        });
     }
 
     // Air quality panel
 
     fn show_air_quality(&self, ui: &mut egui::Ui) {
-        ui.group(|ui| {
-            ui.set_width(320.0);
+        egui::Frame::group(ui.style())
+            .fill(egui::Color32::from_rgb(35, 63, 64))
+            .corner_radius(12)
+            .show(ui, |ui| {
+                ui.set_width(320.0);
 
-            ui.vertical(|ui| {
-                ui.set_min_height(250.0);
+                ui.vertical(|ui| {
+                    ui.set_min_height(250.0);
 
-                ui.heading(egui::RichText::new("Air Quality").size(24.0).strong());
+                    ui.heading(egui::RichText::new("Air Quality").size(24.0).strong());
 
-                if !self.air_quality_message.is_empty() {
-                    ui.label(&self.air_quality_message);
-                }
+                    if !self.air_quality_message.is_empty() {
+                        ui.label(&self.air_quality_message);
+                    }
 
-                ui.add_space(8.0);
+                    ui.add_space(8.0);
 
-                match &self.air_quality_data {
-                    Some(data) => {
-                        let current = &data.current;
+                    match &self.air_quality_data {
+                        Some(data) => {
+                            let current = &data.current;
 
-                        match current.european_aqi {
-                            Some(value) => {
-                                let color = weather::air_quality_color(value);
+                            match current.european_aqi {
+                                Some(value) => {
+                                    let color = weather::air_quality_color(value);
 
-                                ui.label("European AQI");
+                                    ui.label("European AQI");
 
-                                ui.label(
-                                    egui::RichText::new(value.to_string())
-                                        .size(48.0)
-                                        .strong()
-                                        .color(color),
-                                );
+                                    ui.label(
+                                        egui::RichText::new(value.to_string())
+                                            .size(48.0)
+                                            .strong()
+                                            .color(color),
+                                    );
 
-                                ui.label(
-                                    egui::RichText::new(weather::air_quality_description(value))
+                                    ui.label(
+                                        egui::RichText::new(weather::air_quality_description(
+                                            value,
+                                        ))
                                         .size(22.0)
                                         .strong()
                                         .color(color),
-                                );
+                                    );
+                                }
+
+                                None => {
+                                    ui.label("European AQI: Not available");
+                                    ui.label("Air quality: Not available");
+                                }
                             }
 
-                            None => {
-                                ui.label("European AQI: Not available");
-                                ui.label("Air quality: Not available");
+                            ui.separator();
+
+                            match current.pm2_5 {
+                                Some(value) => {
+                                    ui.label(format!("PM2.5: {} µg/m³", value));
+                                }
+
+                                None => {
+                                    ui.label("PM2.5: Not available");
+                                }
                             }
+
+                            match current.pm10 {
+                                Some(value) => {
+                                    ui.label(format!("PM10: {} µg/m³", value));
+                                }
+
+                                None => {
+                                    ui.label("PM10: Not available");
+                                }
+                            }
+
+                            ui.label(format!("Local time: {}", current.time));
                         }
 
-                        ui.separator();
-
-                        match current.pm2_5 {
-                            Some(value) => {
-                                ui.label(format!("PM2.5: {} µg/m³", value));
-                            }
-                            None => {
-                                ui.label("PM2.5: Not available");
-                            }
+                        None => {
+                            ui.label("European AQI: --");
+                            ui.label("Air quality: Not available");
+                            ui.label("PM2.5: -- µg/m³");
+                            ui.label("PM10: -- µg/m³");
+                            ui.label("Local time: --");
                         }
-
-                        match current.pm10 {
-                            Some(value) => {
-                                ui.label(format!("PM10: {} µg/m³", value));
-                            }
-                            None => {
-                                ui.label("PM10: Not available");
-                            }
-                        }
-
-                        ui.label(format!("Local time: {}", current.time));
                     }
-
-                    None => {
-                        ui.label("European AQI: --");
-                        ui.label("Air quality: Not available");
-                        ui.label("PM2.5: -- µg/m³");
-                        ui.label("PM10: -- µg/m³");
-                        ui.label("Local time: --");
-                    }
-                }
+                });
             });
-        });
     }
 
+    // Favorites panel
+
     fn show_favorites(&mut self, ui: &mut egui::Ui) {
-        ui.group(|ui| {
-            ui.set_width(320.0);
+        egui::Frame::group(ui.style())
+            .fill(egui::Color32::from_rgb(48, 61, 85))
+            .corner_radius(12)
+            .show(ui, |ui| {
+                ui.set_width(320.0);
 
-            ui.vertical(|ui| {
-                ui.set_min_height(250.0);
+                ui.vertical(|ui| {
+                    ui.set_min_height(250.0);
 
-                ui.heading(egui::RichText::new("Favorites").size(24.0).strong());
+                    ui.heading(egui::RichText::new("Favorites").size(24.0).strong());
 
-                ui.add_space(10.0);
+                    ui.add_space(10.0);
 
-                if ui.button("Add favorite").clicked() {
-                    self.add_favorite();
-                }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("★ Add favorite")
+                                    .color(egui::Color32::from_rgb(255, 230, 120))
+                                    .strong(),
+                            )
+                            .fill(egui::Color32::from_rgb(65, 85, 120))
+                            .corner_radius(8),
+                        )
+                        .clicked()
+                    {
+                        self.add_favorite();
+                    }
 
-                ui.label(&self.favorites_message);
+                    ui.label(&self.favorites_message);
+                    ui.separator();
 
-                ui.separator();
+                    let mut remove_id = None;
+                    let mut open_id = None;
+                    let loading = self.is_loading();
 
-                let mut remove_id = None;
-                let mut open_id = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("favorites_list")
+                        .max_height(160.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if self.favorites.is_empty() {
+                                ui.label("No favorite locations.");
+                            } else {
+                                for location in &self.favorites {
+                                    let country = match &location.country {
+                                        Some(value) => value.as_str(),
+                                        None => "N/A",
+                                    };
 
-                if self.favorites.is_empty() {
-                    ui.label("No favorite locations.");
-                } else {
-                    for location in &self.favorites {
-                        let country = match &location.country {
-                            Some(value) => value.as_str(),
-                            None => "N/A",
-                        };
+                                    ui.push_id(location.id, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let text = egui::RichText::new(format!(
+                                                "★ {}, {}",
+                                                location.name, country
+                                            ))
+                                            .size(15.0)
+                                            .color(egui::Color32::from_rgb(255, 210, 70));
 
-                        ui.horizontal_wrapped(|ui| {
-                            let text =
-                                egui::RichText::new(format!("★ {}, {}", location.name, country))
-                                    .size(18.0)
-                                    .color(egui::Color32::from_rgb(255, 210, 70));
+                                            let response = ui
+                                                .add_enabled_ui(!loading, |ui| {
+                                                    ui.add_sized(
+                                                        [210.0, 28.0],
+                                                        egui::Button::new(text)
+                                                            .truncate()
+                                                            .fill(egui::Color32::from_rgb(
+                                                                55, 73, 105,
+                                                            ))
+                                                            .corner_radius(6),
+                                                    )
+                                                })
+                                                .inner;
 
-                            if ui.button(text).clicked() {
-                                open_id = Some(location.id);
-                            }
+                                            let response = response.on_hover_text(format!(
+                                                "{}, {}\nLatitude: {}\nLongitude: {}",
+                                                location.name,
+                                                country,
+                                                location.latitude,
+                                                location.longitude
+                                            ));
 
-                            if ui.button("Remove").clicked() {
-                                remove_id = Some(location.id);
+                                            if response.clicked() {
+                                                open_id = Some(location.id);
+                                            }
+
+                                            if ui
+                                                .add_sized(
+                                                    [65.0, 28.0],
+                                                    egui::Button::new("Remove")
+                                                        .fill(egui::Color32::from_rgb(135, 55, 65))
+                                                        .corner_radius(6),
+                                                )
+                                                .clicked()
+                                            {
+                                                remove_id = Some(location.id);
+                                            }
+                                        });
+                                    });
+                                }
                             }
                         });
+
+                    if let Some(id) = open_id {
+                        self.open_favorite(id);
                     }
-                }
 
-                if let Some(id) = open_id {
-                    self.open_favorite(id);
-                }
+                    if let Some(id) = remove_id {
+                        self.remove_favorite(id);
+                    }
 
-                if let Some(id) = remove_id {
-                    self.remove_favorite(id);
-                }
+                    ui.separator();
 
-                ui.separator();
-
-                ui.label(format!("Favorite locations: {}", self.favorites.len()));
+                    ui.label(format!("Favorite locations: {}", self.favorites.len()));
+                });
             });
-        });
     }
 
     // Seven-day forecast panel
 
     fn show_forecast(&self, ui: &mut egui::Ui) {
-        ui.group(|ui| {
-            ui.heading(egui::RichText::new("7 Day Forecast").size(24.0).strong());
+        egui::Frame::group(ui.style())
+            .fill(egui::Color32::from_rgb(31, 48, 69))
+            .corner_radius(12)
+            .show(ui, |ui| {
+                ui.heading(egui::RichText::new("7 Day Forecast").size(24.0).strong());
 
-            ui.add_space(10.0);
+                ui.add_space(10.0);
 
-            match &self.weather_data {
-                Some(data) => {
-                    let daily = &data.daily;
+                match &self.weather_data {
+                    Some(data) => {
+                        let daily = &data.daily;
 
-                    ui.horizontal_wrapped(|ui| {
-                        for (index, date) in daily.time.iter().enumerate() {
-                            ui.group(|ui| {
-                                ui.set_width(150.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (index, date) in daily.time.iter().enumerate() {
+                                egui::Frame::group(ui.style())
+                                    .fill(egui::Color32::from_rgb(48, 75, 107))
+                                    .corner_radius(10)
+                                    .show(ui, |ui| {
+                                        ui.set_width(150.0);
 
-                                ui.vertical_centered(|ui| {
-                                    ui.label(egui::RichText::new(date).size(18.0).strong());
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(egui::RichText::new(date).size(18.0).strong());
 
-                                    ui.add_space(5.0);
+                                            ui.add_space(5.0);
 
-                                    let code = match daily.weather_code.get(index) {
-                                        Some(Some(value)) => Some(*value),
-                                        _ => None,
-                                    };
+                                            let code = match daily.weather_code.get(index) {
+                                                Some(Some(value)) => Some(*value),
+                                                _ => None,
+                                            };
 
-                                    weather_icon(ui, code, 55.0);
+                                            weather_icon(ui, code, 55.0);
 
-                                    match daily.temperature_max.get(index) {
-                                        Some(Some(value)) => {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Max: {:.1} °C",
-                                                    value
-                                                ))
-                                                .size(22.0)
-                                                .color(egui::Color32::from_rgb(255, 170, 100)),
-                                            );
-                                        }
+                                            match daily.temperature_max.get(index) {
+                                                Some(Some(value)) => {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "Max: {:.1} °C",
+                                                            value
+                                                        ))
+                                                        .size(22.0)
+                                                        .color(egui::Color32::from_rgb(
+                                                            255, 186, 130,
+                                                        )),
+                                                    );
+                                                }
 
-                                        _ => {
-                                            ui.label("Max: N/A");
-                                        }
-                                    }
+                                                _ => {
+                                                    ui.label("Max: N/A");
+                                                }
+                                            }
 
-                                    match daily.temperature_min.get(index) {
-                                        Some(Some(value)) => {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Min: {:.1} °C",
-                                                    value
-                                                ))
-                                                .size(18.0)
-                                                .color(egui::Color32::from_rgb(100, 180, 255)),
-                                            );
-                                        }
+                                            match daily.temperature_min.get(index) {
+                                                Some(Some(value)) => {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "Min: {:.1} °C",
+                                                            value
+                                                        ))
+                                                        .size(18.0)
+                                                        .color(egui::Color32::from_rgb(
+                                                            128, 196, 255,
+                                                        )),
+                                                    );
+                                                }
 
-                                        _ => {
-                                            ui.label("Min: N/A");
-                                        }
-                                    }
+                                                _ => {
+                                                    ui.label("Min: N/A");
+                                                }
+                                            }
 
-                                    ui.add_space(5.0);
+                                            ui.add_space(5.0);
 
-                                    match code {
-                                        Some(value) => {
-                                            ui.label(weather::weather_description(value));
-                                        }
+                                            match code {
+                                                Some(value) => {
+                                                    ui.label(weather::weather_description(value));
+                                                }
 
-                                        None => {
-                                            ui.label("Weather: N/A");
-                                        }
-                                    }
-                                });
-                            });
-                        }
-                    });
+                                                None => {
+                                                    ui.label("Weather: N/A");
+                                                }
+                                            }
+                                        });
+                                    });
+                            }
+                        });
+                    }
+
+                    None => {
+                        ui.label("Select a location to view the forecast.");
+                    }
                 }
-
-                None => {
-                    ui.label("Select a location to view the forecast.");
-                }
-            }
-        });
+            });
     }
 }
 
@@ -860,19 +1068,17 @@ impl eframe::App for WeatherApp {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading(
                     egui::RichText::new("Weather Dashboard")
-                        .size(30.0)
+                        .size(32.0)
                         .strong()
-                        .color(egui::Color32::from_rgb(100, 180, 255)),
+                        .color(egui::Color32::from_rgb(128, 196, 255)),
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(15.0);
 
                 self.show_search_bar(ui);
                 self.show_search_results(ui);
 
                 ui.add_space(15.0);
-
-                // Current Weather and Air Quality
 
                 ui.horizontal_wrapped(|ui| {
                     self.show_current_weather(ui);
@@ -888,18 +1094,13 @@ impl eframe::App for WeatherApp {
 
                 ui.add_space(15.0);
 
-                // Seven-day forecast
-
                 self.show_forecast(ui);
+
+                ui.add_space(15.0);
             });
         });
 
-        // Refresh the graphical interface
-
-        if self.search_receiver.is_some()
-            || self.weather_receiver.is_some()
-            || self.air_quality_receiver.is_some()
-        {
+        if self.is_loading() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -913,6 +1114,10 @@ pub fn run() -> eframe::Result<()> {
     eframe::run_native(
         "Weather Dashboard",
         options,
-        Box::new(|_cc| Ok(Box::new(WeatherApp::default()))),
+        Box::new(|cc| {
+            apply_theme(&cc.egui_ctx);
+
+            Ok(Box::new(WeatherApp::new()))
+        }),
     )
 }

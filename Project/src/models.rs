@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 pub struct CurrentWeather {
@@ -24,7 +24,7 @@ pub struct WeatherResponse {
     pub daily: DailyForecast,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Location {
     pub id: u32,
     pub name: String,
@@ -62,4 +62,57 @@ pub struct AirQuality {
 #[derive(Deserialize)]
 pub struct AirQualityResponse {
     pub current: AirQuality,
+}
+
+impl Location {
+    pub fn is_valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && (-90.0..=90.0).contains(&self.latitude)
+            && (-180.0..=180.0).contains(&self.longitude)
+    }
+}
+
+impl WeatherResponse {
+    pub fn validate(&self) -> Result<(), String> {
+        let daily = &self.daily;
+
+        if daily.time.len() != 7 {
+            return Err(String::from("Invalid number of forecast days."));
+        }
+
+        if daily.temperature_max.len() != daily.time.len()
+            || daily.temperature_min.len() != daily.time.len()
+            || daily.weather_code.len() != daily.time.len()
+        {
+            return Err(String::from("Invalid forecast data lengths."));
+        }
+
+        if self.current.time.trim().is_empty() {
+            return Err(String::from("Invalid weather observation time."));
+        }
+
+        Ok(())
+    }
+}
+
+impl AirQualityResponse {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.current.time.trim().is_empty() {
+            return Err(String::from("Invalid air quality observation time."));
+        }
+
+        if let Some(value) = self.current.pm2_5
+            && value < 0.0
+        {
+            return Err(String::from("Invalid PM2.5 value."));
+        }
+
+        if let Some(value) = self.current.pm10
+            && value < 0.0
+        {
+            return Err(String::from("Invalid PM10 value."));
+        }
+
+        Ok(())
+    }
 }

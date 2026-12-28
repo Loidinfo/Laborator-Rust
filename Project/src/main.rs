@@ -1,9 +1,9 @@
 use std::io;
 mod api;
+mod favorite;
 mod gui;
 mod models;
 mod weather;
-
 use models::{AirQualityResponse, GeocodingResponse, WeatherResponse};
 
 fn run_cli() {
@@ -28,7 +28,13 @@ fn run_cli() {
 
     match api::search_location(city) {
         Ok(data) => {
-            let result = serde_json::from_str::<GeocodingResponse>(&data);
+            let result = serde_json::from_str::<GeocodingResponse>(&data).map(|mut response| {
+                if let Some(locations) = &mut response.results {
+                    locations.retain(models::Location::is_valid);
+                }
+
+                response
+            });
 
             match result {
                 Ok(response) => match response.results {
@@ -78,7 +84,12 @@ fn run_cli() {
 
                         match api::fetch_weather(selected.latitude, selected.longitude) {
                             Ok(data) => {
-                                let result = serde_json::from_str::<WeatherResponse>(&data);
+                                let result = serde_json::from_str::<WeatherResponse>(&data)
+                                    .map_err(|e| format!("JSON error: {}", e))
+                                    .and_then(|response| {
+                                        response.validate()?;
+                                        Ok(response)
+                                    });
 
                                 match result {
                                     Ok(response) => {
@@ -155,7 +166,12 @@ fn run_cli() {
                         }
                         match api::fetch_air_quality(selected.latitude, selected.longitude) {
                             Ok(data) => {
-                                let result = serde_json::from_str::<AirQualityResponse>(&data);
+                                let result = serde_json::from_str::<AirQualityResponse>(&data)
+                                    .map_err(|e| format!("JSON error: {}", e))
+                                    .and_then(|response| {
+                                        response.validate()?;
+                                        Ok(response)
+                                    });
 
                                 match result {
                                     Ok(response) => {

@@ -1,4 +1,7 @@
 **/target
-**/.vscode
-*.exe
-.DS_Store
+**/.vscode/
+**/*.exe
+**/favorite.json
+**/favorite.json.tmp
+**/favorites.json
+**/favorites.json.tmp

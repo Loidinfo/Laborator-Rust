@@ -72,3 +72,18 @@ pub fn fetch_air_quality(latitude: f64, longitude: f64) -> Result<String, reqwes
 
     Ok(body)
 }
+
+pub fn error_message(service: &str, error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        format!("{}: Request timed out. Please try again.", service)
+    } else if error.is_connect() {
+        format!(
+            "{}: Connection failed. Check your internet connection.",
+            service
+        )
+    } else if let Some(status) = error.status() {
+        format!("{}: HTTP error {}.", service, status.as_u16())
+    } else {
+        format!("{}: {}", service, error)
+    }
+}
