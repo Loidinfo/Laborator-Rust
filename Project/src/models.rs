@@ -24,7 +24,7 @@ pub struct WeatherResponse {
     pub daily: DailyForecast,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Location {
     pub id: u32,
     pub name: String,

@@ -22,6 +22,9 @@ struct WeatherApp {
     air_quality_data: Option<AirQualityResponse>,
     air_quality_receiver: Option<mpsc::Receiver<Result<AirQualityResponse, String>>>,
     air_quality_message: String,
+
+    favorites: Vec<Location>,
+    favorites_message: String,
 }
 
 // Weather icons
@@ -381,6 +384,80 @@ impl WeatherApp {
         }
     }
 
+    fn add_favorite(&mut self) {
+        let selected = self
+            .selected_location
+            .and_then(|index| self.locations.get(index));
+
+        match selected {
+            Some(location) => {
+                if self
+                    .favorites
+                    .iter()
+                    .any(|favorite| favorite.id == location.id)
+                {
+                    self.favorites_message = String::from("Location is already in favorites.");
+                } else {
+                    self.favorites.push(location.clone());
+
+                    self.favorites_message = format!("{} added to favorites.", location.name);
+                }
+            }
+
+            None => {
+                self.favorites_message = String::from("Please select a location first.");
+            }
+        }
+    }
+
+    fn remove_favorite(&mut self, id: u32) {
+        if let Some(index) = self.favorites.iter().position(|location| location.id == id) {
+            let removed = self.favorites.remove(index);
+
+            self.favorites_message = format!("{} removed from favorites.", removed.name);
+        } else {
+            self.favorites_message = String::from("Location not found in favorites.");
+        }
+    }
+
+    fn open_favorite(&mut self, id: u32) {
+        if self.search_receiver.is_some()
+            || self.weather_receiver.is_some()
+            || self.air_quality_receiver.is_some()
+        {
+            self.favorites_message = String::from("Please wait until loading finishes.");
+            return;
+        }
+
+        let selected = self
+            .favorites
+            .iter()
+            .find(|location| location.id == id)
+            .cloned();
+
+        match selected {
+            Some(location) => {
+                let latitude = location.latitude;
+                let longitude = location.longitude;
+
+                self.city = location.name.clone();
+
+                self.favorites_message = format!("Opened favorite: {}", location.name);
+
+                self.locations.clear();
+                self.locations.push(location);
+                self.selected_location = Some(0);
+
+                self.start_weather(latitude, longitude);
+                self.start_air_quality(latitude, longitude);
+            }
+
+            None => {
+                self.favorites_message = String::from("Favorite location not found.");
+            }
+        }
+    }
+
     // Search bar
 
     fn show_search_bar(&mut self, ui: &mut egui::Ui) {
@@ -620,6 +697,69 @@ impl WeatherApp {
         });
     }
 
+    fn show_favorites(&mut self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.set_width(320.0);
+
+            ui.vertical(|ui| {
+                ui.set_min_height(250.0);
+
+                ui.heading(egui::RichText::new("Favorites").size(24.0).strong());
+
+                ui.add_space(10.0);
+
+                if ui.button("Add favorite").clicked() {
+                    self.add_favorite();
+                }
+
+                ui.label(&self.favorites_message);
+
+                ui.separator();
+
+                let mut remove_id = None;
+                let mut open_id = None;
+
+                if self.favorites.is_empty() {
+                    ui.label("No favorite locations.");
+                } else {
+                    for location in &self.favorites {
+                        let country = match &location.country {
+                            Some(value) => value.as_str(),
+                            None => "N/A",
+                        };
+
+                        ui.horizontal_wrapped(|ui| {
+                            let text =
+                                egui::RichText::new(format!("★ {}, {}", location.name, country))
+                                    .size(18.0)
+                                    .color(egui::Color32::from_rgb(255, 210, 70));
+
+                            if ui.button(text).clicked() {
+                                open_id = Some(location.id);
+                            }
+
+                            if ui.button("Remove").clicked() {
+                                remove_id = Some(location.id);
+                            }
+                        });
+                    }
+                }
+
+                if let Some(id) = open_id {
+                    self.open_favorite(id);
+                }
+
+                if let Some(id) = remove_id {
+                    self.remove_favorite(id);
+                }
+
+                ui.separator();
+
+                ui.label(format!("Favorite locations: {}", self.favorites.len()));
+            });
+        });
+    }
+
     // Seven-day forecast panel
 
     fn show_forecast(&self, ui: &mut egui::Ui) {
@@ -740,6 +880,10 @@ impl eframe::App for WeatherApp {
                     ui.add_space(15.0);
 
                     self.show_air_quality(ui);
+
+                    ui.add_space(15.0);
+
+                    self.show_favorites(ui);
                 });
 
                 ui.add_space(15.0);
